@@ -1,0 +1,5 @@
+.env
+__pycache__/
+*.pyc
+keyword_*.csv
+keyword_*.json
