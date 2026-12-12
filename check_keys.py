@@ -46,9 +46,10 @@ def is_placeholder(value: str) -> bool:
 
 
 def test_gemini(api_key: str) -> bool:
+    # gemini-2.5-flash는 신규 사용자에게 404라서 후속 모델을 쓴다.
     url = (
         "https://generativelanguage.googleapis.com"
-        "/v1beta/models/gemini-2.5-flash:generateContent"
+        "/v1beta/models/gemini-3.5-flash-lite:generateContent"
     )
     body = json.dumps(
         {
@@ -70,6 +71,13 @@ def test_gemini(api_key: str) -> bool:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         print(f"Gemini 테스트 실패: HTTP {error.code}")
+        try:
+            detail = json.loads(error.read().decode("utf-8"))
+            message = detail.get("error", {}).get("message", "")
+            if message:
+                print(f"  사유: {message}")
+        except Exception:
+            pass
         if error.code in (400, 401, 403):
             print("키가 틀렸거나, 복사할 때 앞뒤가 잘렸을 수 있어요. AI Studio에서 다시 복사해 .env에 넣어보세요.")
         return False
