@@ -3,6 +3,7 @@
 사용법 (C:\\dev\\trend-shorts-pipeline 에서):
     python check_keys.py            # .env에 키가 채워졌는지만 확인
     python check_keys.py --gemini   # Gemini에 아주 작은 요청 1번 보내 키가 실제로 되는지 확인
+    python check_keys.py --youtube  # YouTube Data API v3에 조회 1번 보내 키가 실제로 되는지 확인
 
 주의:
     - 키 값은 화면에 출력하지 않는다. 길이만 보여준다.
@@ -12,6 +13,7 @@
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -94,6 +96,56 @@ def test_gemini(api_key: str) -> bool:
     return True
 
 
+def test_youtube(api_key: str) -> bool:
+    # 조회용 키 확인: 인기 동영상 1개만 조회한다 (할당량 1단위).
+    # 키는 쿼리에 들어가므로, 주소 자체는 절대 출력하지 않는다.
+    query = urllib.parse.urlencode(
+        {
+            "part": "id",
+            "chart": "mostPopular",
+            "maxResults": "1",
+            "key": api_key,
+        }
+    )
+    url = f"https://www.googleapis.com/youtube/v3/videos?{query}"
+    request = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        print(f"YouTube 테스트 실패: HTTP {error.code}")
+        reason = ""
+        message = ""
+        try:
+            detail = json.loads(error.read().decode("utf-8"))
+            err = detail.get("error", {})
+            message = err.get("message", "")
+            errors = err.get("errors") or []
+            if errors:
+                reason = errors[0].get("reason", "")
+        except Exception:
+            pass
+        if message:
+            print(f"  사유: {message}")
+        if reason == "keyInvalid" or "API key not valid" in message:
+            print("키가 틀렸거나 복사할 때 앞뒤가 잘렸을 수 있어요. 사용자 인증 정보에서 다시 복사해 .env에 넣어보세요.")
+        elif reason in ("accessNotConfigured", "forbidden") or "has not been used" in message or "disabled" in message:
+            print("이 프로젝트에서 YouTube Data API v3가 아직 사용 설정되지 않았을 수 있어요. 라이브러리에서 사용 설정을 먼저 눌러주세요.")
+        elif reason in ("ipRefererBlocked", "refererBlocked"):
+            print("키에 걸린 제한(HTTP 리퍼러/IP)이 이 PC 요청을 막고 있어요. 키 제한을 풀거나 이 환경에 맞게 조정해주세요.")
+        return False
+    except Exception as error:  # 네트워크 문제 등
+        print(f"YouTube 테스트 실패: {type(error).__name__}")
+        print("인터넷 연결을 확인하고 한 번만 다시 실행해보세요.")
+        return False
+
+    if data.get("items"):
+        print("YouTube 테스트 성공: 키가 실제로 동작해요.")
+        return True
+    print("YouTube 응답은 왔지만 결과가 비어 있어요. 키 자체는 통과한 것으로 보여요.")
+    return True
+
+
 def main() -> int:
     here = Path(__file__).resolve().parent
     env_path = here / ".env"
@@ -122,18 +174,35 @@ def main() -> int:
     else:
         print("- 주의: .gitignore에 .env가 없어요. 커밋 전에 .env 한 줄을 꼭 넣어주세요.")
 
+    args = sys.argv[1:]
+    checks = []
+    if "--gemini" in args:
+        checks.append(("GEMINI_API_KEY", test_gemini))
+    if "--youtube" in args:
+        checks.append(("YOUTUBE_API_KEY", test_youtube))
+
+    if checks:
+        ok = True
+        for name, test in checks:
+            key = values.get(name, "")
+            print()
+            if not key or is_placeholder(key):
+                print(f"{name}가 아직 비어 있어요. .env의 {name}= 뒤에 키를 넣어주세요.")
+                ok = False
+            else:
+                ok = test(key) and ok
+        return 0 if ok else 1
+
     gemini_key = values.get("GEMINI_API_KEY", "")
-    gemini_ready = bool(gemini_key) and not is_placeholder(gemini_key)
-    if not gemini_ready:
+    if not gemini_key or is_placeholder(gemini_key):
         print("\n다음 단계: Gemini 키부터 .env의 GEMINI_API_KEY= 뒤에 넣어주세요.")
         return 1
 
-    if "--gemini" in sys.argv[1:]:
-        print()
-        return 0 if test_gemini(gemini_key) else 1
-
-    print("\nGemini 키가 채워져 있어요. 실제로 되는지 보려면:")
+    print("\n실제로 되는지 보려면:")
     print("  python check_keys.py --gemini")
+    youtube_key = values.get("YOUTUBE_API_KEY", "")
+    if youtube_key and not is_placeholder(youtube_key):
+        print("  python check_keys.py --youtube")
     return 0
 
 
